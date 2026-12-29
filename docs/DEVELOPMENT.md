@@ -73,7 +73,7 @@ Nesta máquina, Rust foi instalado somente em `.local/cargo` e `.local/rustup`, 
 
 ## Stripe Sandbox
 
-O ambiente aceita somente `sk_test_`. Configure no servidor `Stripe:SecretKey`, `WebhookSecret`, `MonthlyPriceId`, `AnnualPriceId`, `LifetimePriceId`, `PortalConfigurationId` e `WebBaseUrl`. O arquivo privado `.local/vodown-server-secrets.json` é lido por `tools/api-local.mjs`; nunca o distribua com o app, extensão ou frontend. Os caminhos de certificado da conexão são locais à máquina e devem ser ajustados em cada implantação.
+O modo padrão é `Stripe:Mode=test` e aceita apenas `sk_test_`. Para produção é necessário definir explicitamente `ASPNETCORE_ENVIRONMENT=Production` e `Stripe:Mode=live`, com chave `sk_live_`, URL HTTPS e recursos live separados; staging continua em test. Configure no servidor `Stripe:SecretKey`, `WebhookSecret`, `MonthlyPriceId`, `AnnualPriceId`, `LifetimePriceId`, `PortalConfigurationId` e `WebBaseUrl`. O arquivo privado `.local/vodown-server-secrets.json` é lido por `tools/api-local.mjs`; nunca o distribua com o app, extensão ou frontend. Os caminhos de certificado da conexão são locais à máquina e devem ser ajustados em cada implantação.
 
 ```sh
 node tools/setup-stripe-test.mjs  # catálogo idempotente: €5/mês, €25/ano, €100 única

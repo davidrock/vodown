@@ -6,10 +6,12 @@ public enum BillingPlan { Monthly, Annual, Lifetime }
 public sealed record CheckoutLink(string Id, string Url, DateTimeOffset ExpiresAt);
 public sealed record PlanPrice(string Interval, string Currency, long AmountMinor);
 public sealed record BillingSnapshot(string SubscriptionId, string CustomerId, SubscriptionStatus Status,
-    DateTimeOffset PaidThrough, bool CancelAtPeriodEnd, bool BlocksNewCheckout);
+    DateTimeOffset PaidThrough, bool CancelAtPeriodEnd, bool BlocksNewCheckout,
+    string? Interval = null, string? ProviderStatus = null, bool PaymentIssue = false);
+public sealed record BillingSummary(bool HasCustomer, bool HasLifetime, BillingSnapshot? Subscription, bool PendingPayment = false);
 public sealed record BillingEvent(string Id, string Type, bool LiveMode, string? CustomerId, string? PaymentIntentId);
 public sealed record LifetimePurchaseSnapshot(string CheckoutId,string PaymentIntentId,bool IsValid);
-public sealed record BillingState(BillingSnapshot? Subscription,IReadOnlyList<LifetimePurchaseSnapshot> Purchases)
+public sealed record BillingState(BillingSnapshot? Subscription,IReadOnlyList<LifetimePurchaseSnapshot> Purchases, bool PendingPayment = false)
 {
     public bool HasLifetime => Purchases.Any(x=>x.IsValid);
 }

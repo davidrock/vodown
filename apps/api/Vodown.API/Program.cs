@@ -30,12 +30,15 @@ builder.Services.AddScoped<EntitlementService>();
 builder.Services.AddScoped<ISubscriptionRepository, SubscriptionRepository>();
 builder.Services.AddScoped<IBillingRepository,BillingRepository>();
 builder.Services.AddScoped<BillingService>();
+builder.Services.AddHostedService<BillingReconciliationWorker>();
 var stripeSettings=builder.Configuration.GetSection("Stripe").Get<StripeSettings>()??new();
+if (stripeSettings.IsLiveMode && !builder.Environment.IsProduction())
+    throw new InvalidOperationException("Stripe live só pode ser habilitado no ambiente Production.");
 builder.Services.AddSingleton(stripeSettings);
 builder.Services.AddHttpClient("stripe",client=>client.Timeout=TimeSpan.FromSeconds(12));
 builder.Services.AddScoped<Stripe.IStripeClient>(services=>
 {
-    if(!stripeSettings.SecretKey.StartsWith("sk_test_",StringComparison.Ordinal))throw new BillingUnavailableException("Somente Stripe de testes está habilitado nesta etapa.");
+    if(!stripeSettings.HasValidModeAndKey)throw new BillingUnavailableException("Modo e chave Stripe incompatíveis.");
     return new Stripe.StripeClient(stripeSettings.SecretKey,httpClient:new Stripe.SystemNetHttpClient(services.GetRequiredService<IHttpClientFactory>().CreateClient("stripe"),maxNetworkRetries:1));
 });
 builder.Services.AddScoped<IBillingGateway,StripeGateway>();

@@ -13,7 +13,7 @@ public sealed class BillingService(IBillingRepository repository,IBillingGateway
             if(customer is null) { customer=new(userId,await gateway.CreateCustomerAsync(userId,ct)); repository.AddCustomer(customer); }
             var current=await gateway.GetStateAsync(customer,ct);
             await repository.SaveStateAsync(userId,current,clock.GetUtcNow(),ct);
-            if(current.HasLifetime || current.Subscription?.BlocksNewCheckout==true)return null;
+            if(current.HasLifetime || current.PendingPayment || current.Subscription?.BlocksNewCheckout==true)return null;
             if(customer.CheckoutId is not null)
             {
                 var open=await gateway.GetOpenCheckoutAsync(customer.CheckoutId,ct);
@@ -27,7 +27,7 @@ public sealed class BillingService(IBillingRepository repository,IBillingGateway
             customer.RememberCheckout(checkout,interval);
             return checkout;
         },cancellationToken);
-        return result ?? throw new BillingConflictException("Você já possui PRO. Use Gerenciar assinatura para consultar sua cobrança.");
+        return result ?? throw new BillingConflictException("Você já possui uma compra ou assinatura em andamento. Consulte sua cobrança antes de iniciar outra compra.");
     }
     public async Task<string> PortalAsync(UserId userId,Guid requestId,CancellationToken cancellationToken)
     {
@@ -45,10 +45,19 @@ public sealed class BillingService(IBillingRepository repository,IBillingGateway
         return true;
     },cancellationToken);
 
+    public Task<BillingSummary> SummaryAsync(UserId userId,CancellationToken cancellationToken) => repository.WithUserLockAsync(userId,async ct=>
+    {
+        var customer=await repository.FindCustomerAsync(userId,ct);
+        if(customer is null)return new BillingSummary(false,false,null);
+        var state=await gateway.GetStateAsync(customer,ct);
+        await repository.SaveStateAsync(userId,state,clock.GetUtcNow(),ct);
+        return new BillingSummary(true,state.HasLifetime,state.Subscription,state.PendingPayment);
+    },cancellationToken);
+
     public async Task<bool> HandleEventAsync(string payload,string signature,CancellationToken cancellationToken)
     {
         var billingEvent=gateway.VerifyEvent(payload,signature);
-        if(billingEvent.LiveMode)throw new InvalidBillingEventException();
+        if(billingEvent.LiveMode!=gateway.IsLiveMode)throw new InvalidBillingEventException();
         if(!HandledEvents.Contains(billingEvent.Type))return false;
         var customerId=await gateway.ResolveCustomerAsync(billingEvent,cancellationToken);
         if(customerId is null)return false;

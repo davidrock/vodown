@@ -3,6 +3,7 @@ namespace Vodown.Service.Billing;
 public interface IBillingGateway
 {
     bool IsConfigured { get; }
+    bool IsLiveMode { get; }
     Task<IReadOnlyList<PlanPrice>> GetPricesAsync(CancellationToken cancellationToken);
     Task<string> CreateCustomerAsync(UserId userId, CancellationToken cancellationToken);
     Task<BillingState> GetStateAsync(BillingCustomer customer, CancellationToken cancellationToken);

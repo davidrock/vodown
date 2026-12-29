@@ -69,6 +69,15 @@ public sealed class StripeSandboxTests
             Assert.True(await service.HandleEventAsync(payload,Signature(payload,settings.WebhookSecret),default));
             Assert.Equal("pro",(await access.GetAsync(userId,default)).Plan);
             Assert.False(await service.HandleEventAsync(payload,Signature(payload,settings.WebhookSecret),default));
+            await new SubscriptionService(client).UpdateAsync(subscriptionId,new(){CancelAtPeriodEnd=true});
+            var scheduled=await service.SummaryAsync(userId,default);
+            Assert.True(scheduled.Subscription?.CancelAtPeriodEnd);
+            Assert.Equal("pro",(await access.GetAsync(userId,default)).Plan);
+            var invoicePayments=await new InvoicePaymentService(client).ListAsync(new(){Invoice=subscription.LatestInvoiceId,Status="paid",Limit=100});
+            var paidIntent=invoicePayments.Data.Single().Payment.PaymentIntentId;
+            await new RefundService(client).CreateAsync(new(){PaymentIntent=paidIntent});
+            await service.ReconcileAsync(userId,default);
+            Assert.Equal("free",(await access.GetAsync(userId,default)).Plan);
             await new SubscriptionService(client).CancelAsync(subscriptionId);
             subscriptionId=null;
             eventId=$"evt_probe_{Guid.NewGuid():N}";receiptIds.Add(eventId);payload=Payload(eventId,customerId,subscription.Id);

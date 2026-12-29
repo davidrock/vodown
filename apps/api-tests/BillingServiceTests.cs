@@ -32,6 +32,30 @@ public sealed class BillingServiceTests
         await Assert.ThrowsAsync<BillingConflictException>(()=>f.Service.CheckoutAsync(f.User,BillingPlan.Monthly,Guid.NewGuid(),default));
         Assert.Equal(0,f.Gateway.CheckoutsCreated);
     }
+    [Fact] public async Task PendingOneTimePaymentBlocksDuplicateCheckout()
+    {
+        var f=new Fixture();
+        f.Gateway.State=new(null,[],true);
+        await Assert.ThrowsAsync<BillingConflictException>(()=>f.Service.CheckoutAsync(f.User,BillingPlan.Lifetime,Guid.NewGuid(),default));
+        Assert.Equal(0,f.Gateway.CheckoutsCreated);
+    }
+    [Fact] public async Task SummaryWithoutCustomerDoesNotContactStripe()
+    {
+        var f=new Fixture();
+        var summary=await f.Service.SummaryAsync(f.User,default);
+        Assert.False(summary.HasCustomer);
+        Assert.Equal(0,f.Gateway.StateFetches);
+    }
+    [Fact] public async Task SummaryAllowsBillingManagementWhenSubscriptionDoesNotGrantPro()
+    {
+        var f=new Fixture();f.Store.Customer=new(f.User,"cus_test");
+        f.Gateway.State=new(new("sub_test","cus_test",Vodown.Service.Subscriptions.SubscriptionStatus.PastDue,
+            DateTimeOffset.UtcNow.AddDays(1),false,true,"monthly","past_due"),[]);
+        var summary=await f.Service.SummaryAsync(f.User,default);
+        Assert.True(summary.HasCustomer);
+        Assert.Equal("past_due",summary.Subscription?.ProviderStatus);
+        Assert.True(summary.Subscription?.BlocksNewCheckout);
+    }
     [Fact] public async Task DuplicateWebhookIsProcessedOnce()
     {
         var f=new Fixture();f.Store.Customer=new(f.User,"cus_test");
@@ -51,6 +75,28 @@ public sealed class BillingServiceTests
         var f=new Fixture();f.Gateway.Live=true;
         await Assert.ThrowsAsync<InvalidBillingEventException>(()=>f.Service.HandleEventAsync("payload","signature",default));
         Assert.Equal(0,f.Gateway.StateFetches);
+    }
+    [Fact] public async Task LiveGatewayRejectsTestEventsAndAcceptsLiveEvents()
+    {
+        var f=new Fixture();f.Gateway.IsLiveMode=true;f.Store.Customer=new(f.User,"cus_test");
+        await Assert.ThrowsAsync<InvalidBillingEventException>(()=>f.Service.HandleEventAsync("payload","signature",default));
+        Assert.Equal(0,f.Gateway.StateFetches);
+        f.Gateway.Live=true;
+        Assert.True(await f.Service.HandleEventAsync("payload","signature",default));
+    }
+    [Theory]
+    [InlineData("test","sk_test_example","http://localhost:3000",true)]
+    [InlineData("test","sk_live_example","https://example.com",false)]
+    [InlineData("live","sk_test_example","https://example.com",false)]
+    [InlineData("live","sk_live_example","http://localhost:3000",false)]
+    [InlineData("live","sk_live_example","https://example.com",true)]
+    [InlineData("typo","sk_test_example","https://example.com",false)]
+    public void BillingRequiresMatchingModeKeyAndSafeReturnUrl(string mode,string key,string url,bool expected)
+    {
+        var settings=new StripeSettings{Mode=mode,SecretKey=key,WebhookSecret="whsec_example",WebBaseUrl=url,
+            MonthlyPriceId="price_monthly",AnnualPriceId="price_annual",LifetimePriceId="price_lifetime"};
+        var gateway=new StripeGateway(settings,new Lazy<Stripe.IStripeClient>(()=>throw new InvalidOperationException()));
+        Assert.Equal(expected,gateway.IsConfigured);
     }
     [Fact] public void WebhookSignatureRejectsTamperingAndStaleEvents()
     {
@@ -86,6 +132,7 @@ public sealed class BillingServiceTests
     private sealed class FakeGateway:IBillingGateway
     {
         public bool IsConfigured=>true;
+        public bool IsLiveMode {get;set;}
         public int CustomersCreated,CheckoutsCreated,Expired,StateFetches;
         public bool Fail,Live;
         public BillingState State {get;set;}=new(null,[]);

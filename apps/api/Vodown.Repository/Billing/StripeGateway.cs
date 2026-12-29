@@ -8,10 +8,11 @@ namespace Vodown.Repository.Billing;
 public sealed class StripeGateway(StripeSettings settings,Lazy<IStripeClient> stripeClient) : IBillingGateway
 {
     private IStripeClient client => stripeClient.Value;
-    public bool IsConfigured => settings.SecretKey.StartsWith("sk_test_",StringComparison.Ordinal)
+    public bool IsLiveMode => settings.IsLiveMode;
+    public bool IsConfigured => settings.HasValidModeAndKey && settings.HasValidWebBaseUrl && !string.IsNullOrWhiteSpace(settings.WebhookSecret)
         && !string.IsNullOrWhiteSpace(settings.MonthlyPriceId) && !string.IsNullOrWhiteSpace(settings.AnnualPriceId) && !string.IsNullOrWhiteSpace(settings.LifetimePriceId);
     private void EnsureConfigured()
-    { if(!IsConfigured)throw new BillingUnavailableException("Cobrança de testes ainda não configurada."); }
+    { if(!IsConfigured)throw new BillingUnavailableException("Cobrança ainda não configurada."); }
     private string PriceId(BillingPlan plan) => plan switch { BillingPlan.Monthly=>settings.MonthlyPriceId,BillingPlan.Annual=>settings.AnnualPriceId,BillingPlan.Lifetime=>settings.LifetimePriceId,_=>throw new DomainException("Plano inválido.") };
     public async Task<IReadOnlyList<PlanPrice>> GetPricesAsync(CancellationToken ct)
     {
@@ -22,7 +23,7 @@ public sealed class StripeGateway(StripeSettings settings,Lazy<IStripeClient> st
             var price=await new PriceService(client).GetAsync(PriceId(plan),cancellationToken:ct);
             var expected=plan==BillingPlan.Monthly?"month":"year";
             var expectedAmount=plan switch {BillingPlan.Monthly=>500L,BillingPlan.Annual=>2500L,_=>10000L};
-            if(price.Livemode || !price.Active || price.Currency!="eur" || price.UnitAmount!=expectedAmount
+            if(price.Livemode != IsLiveMode || !price.Active || price.Currency!="eur" || price.UnitAmount!=expectedAmount
                 || (plan==BillingPlan.Lifetime ? price.Type!="one_time" : price.Recurring?.Interval!=expected || price.Recurring.IntervalCount!=1))
                 throw new BillingUnavailableException("O catálogo de preços Stripe não corresponde aos planos configurados.");
             prices.Add(new(plan.ToString().ToLowerInvariant(),price.Currency,price.UnitAmount.Value));
@@ -41,33 +42,66 @@ public sealed class StripeGateway(StripeSettings settings,Lazy<IStripeClient> st
         BillingSnapshot? selected=null;
         await foreach(var subscription in new SubscriptionService(client).ListAutoPagingAsync(new(){Customer=customer.StripeCustomerId,Status="all",Limit=100},cancellationToken:ct))
         {
-            if(subscription.Livemode || !Owns(subscription.Metadata,customer.UserId))continue;
+            if(subscription.Livemode != IsLiveMode || !Owns(subscription.Metadata,customer.UserId))continue;
             var items=subscription.Items.Data;
             if(items.Count!=1 || items[0].Quantity!=1 || !new[]{settings.MonthlyPriceId,settings.AnnualPriceId}.Contains(items[0].Price.Id))continue;
             var status=subscription.Status switch {"active"=>SubscriptionStatus.Active,"trialing"=>SubscriptionStatus.Trialing,"past_due"=>SubscriptionStatus.PastDue,"unpaid"=>SubscriptionStatus.Unpaid,"canceled"=>SubscriptionStatus.Canceled,_=>SubscriptionStatus.Inactive};
-            var current=new BillingSnapshot(subscription.Id,customer.StripeCustomerId,status,new DateTimeOffset(DateTime.SpecifyKind(items[0].CurrentPeriodEnd,DateTimeKind.Utc)),subscription.CancelAtPeriodEnd,
-                subscription.Status is "active" or "trialing" or "past_due" or "unpaid" or "incomplete" or "paused");
+            var paymentIssue = status == SubscriptionStatus.Active && !await InvoiceIsValidAsync(subscription, ct);
+            var periodEnd=DateTime.SpecifyKind(items[0].CurrentPeriodEnd,DateTimeKind.Utc);
+            var cancelAt=subscription.CancelAt is { } date ? DateTime.SpecifyKind(date,DateTimeKind.Utc) : (DateTime?)null;
+            var cancelDuringPeriod=cancelAt.HasValue && cancelAt.Value<=periodEnd;
+            var accessEnd=cancelDuringPeriod ? cancelAt!.Value : periodEnd;
+            var current=new BillingSnapshot(subscription.Id,customer.StripeCustomerId,paymentIssue ? SubscriptionStatus.Inactive : status,new DateTimeOffset(accessEnd),subscription.CancelAtPeriodEnd || cancelDuringPeriod,
+                subscription.Status is "active" or "trialing" or "past_due" or "unpaid" or "incomplete" or "paused",
+                items[0].Price.Id == settings.MonthlyPriceId ? "monthly" : "annual", subscription.Status, paymentIssue);
             if(selected is null || (current.BlocksNewCheckout && !selected.BlocksNewCheckout) || (current.BlocksNewCheckout==selected.BlocksNewCheckout && current.PaidThrough>selected.PaidThrough))selected=current;
         }
         var purchases=new List<LifetimePurchaseSnapshot>();
+        var pendingPayment=false;
         await foreach(var session in new Stripe.Checkout.SessionService(client).ListAutoPagingAsync(new(){Customer=customer.StripeCustomerId,Status="complete",Limit=100},cancellationToken:ct))
         {
-            if(session.Livemode || session.Mode!="payment" || !Owns(session.Metadata,customer.UserId) || string.IsNullOrWhiteSpace(session.PaymentIntentId))continue;
+            if(session.Livemode != IsLiveMode || session.Mode!="payment" || !Owns(session.Metadata,customer.UserId) || string.IsNullOrWhiteSpace(session.PaymentIntentId))continue;
             var lines=await new Stripe.Checkout.SessionLineItemService(client).ListAsync(session.Id,new(){Limit=2},cancellationToken:ct);
             if(lines.HasMore || lines.Data.Count!=1 || lines.Data[0].Price?.Id!=settings.LifetimePriceId || lines.Data[0].Quantity!=1)continue;
             var payment=await new PaymentIntentService(client).GetAsync(session.PaymentIntentId,new(){Expand=["latest_charge"]},cancellationToken:ct);
+            pendingPayment |= session.PaymentStatus!="paid" && payment.Status is "processing" or "requires_action" or "requires_confirmation";
             var charge=payment.LatestCharge;
-            var disputeCleared=charge is not null && !charge.Disputed;
-            if(charge?.Disputed==true)
-            {
-                var disputes=await new DisputeService(client).ListAsync(new(){PaymentIntent=payment.Id,Limit=100},cancellationToken:ct);
-                disputeCleared=!disputes.HasMore && disputes.Data.Count>0 && disputes.Data.All(x=>x.Status is "won" or "warning_closed");
-            }
             var valid=session.PaymentStatus=="paid" && payment.Status=="succeeded" && payment.CustomerId==customer.StripeCustomerId
-                && charge is not null && charge.Paid && charge.AmountRefunded==0 && disputeCleared;
+                && charge is not null && await ChargeIsValidAsync(charge,ct);
             purchases.Add(new(session.Id,payment.Id,valid));
         }
-        return new(selected,purchases);
+        return new(selected,purchases,pendingPayment);
+    }
+    private async Task<bool> InvoiceIsValidAsync(Stripe.Subscription subscription,CancellationToken ct)
+    {
+        if(string.IsNullOrWhiteSpace(subscription.LatestInvoiceId))return false;
+        var invoice=await new InvoiceService(client).GetAsync(subscription.LatestInvoiceId,cancellationToken:ct);
+        if(invoice.Livemode!=IsLiveMode || invoice.CustomerId!=subscription.CustomerId || invoice.Status!="paid")return false;
+        // Zero-value invoices can legitimately be paid by a credit or free period.
+        if(invoice.AmountPaid==0)return true;
+        var found=false;
+        await foreach(var payment in new InvoicePaymentService(client).ListAutoPagingAsync(new(){Invoice=invoice.Id,Status="paid",Limit=100},cancellationToken:ct))
+        {
+            found=true;
+            Charge? charge=null;
+            if(payment.Payment?.PaymentIntentId is { } intentId)
+            {
+                var intent=await new PaymentIntentService(client).GetAsync(intentId,new(){Expand=["latest_charge"]},cancellationToken:ct);
+                if(intent.CustomerId!=subscription.CustomerId || intent.Status!="succeeded")return false;
+                charge=intent.LatestCharge;
+            }
+            else if(payment.Payment?.ChargeId is { } chargeId)
+                charge=await new ChargeService(client).GetAsync(chargeId,cancellationToken:ct);
+            if(charge is null || charge.CustomerId!=subscription.CustomerId || !await ChargeIsValidAsync(charge,ct))return false;
+        }
+        return found;
+    }
+    private async Task<bool> ChargeIsValidAsync(Charge charge,CancellationToken ct)
+    {
+        if(charge.Livemode!=IsLiveMode || !charge.Paid || charge.AmountRefunded>0)return false;
+        if(!charge.Disputed)return true;
+        var disputes=await new DisputeService(client).ListAsync(new(){Charge=charge.Id,Limit=100},cancellationToken:ct);
+        return !disputes.HasMore && disputes.Data.Count>0 && disputes.Data.All(x=>x.Status is "won" or "warning_closed");
     }
     public async Task<CheckoutLink?> GetOpenCheckoutAsync(string checkoutId,CancellationToken ct)
     {

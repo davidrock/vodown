@@ -11,7 +11,7 @@ public sealed class StripeSimulationTests:IDisposable
     private readonly HttpClient http=new(){Timeout=TimeSpan.FromSeconds(3)};
     private readonly string root=Environment.GetEnvironmentVariable("VODOWN_STRIPE_SIMULATION")??"http://127.0.0.1:4900/stripe";
     private readonly BillingCustomer customer=new(new(Guid.Parse("11111111-1111-4111-8111-111111111111")),"cus_fixture");
-    private StripeGateway Gateway()=>new(new StripeSettings{SecretKey="sk_test_simulation",MonthlyPriceId="price_monthly",AnnualPriceId="price_annual",LifetimePriceId="price_lifetime"},
+    private StripeGateway Gateway()=>new(new StripeSettings{SecretKey="sk_test_simulation",WebhookSecret="whsec_simulation",MonthlyPriceId="price_monthly",AnnualPriceId="price_annual",LifetimePriceId="price_lifetime"},
         new(()=>new StripeClient("sk_test_simulation",httpClient:new SystemNetHttpClient(http,maxNetworkRetries:0),apiBase:root)));
     private async Task SetMode(string mode)=>(await http.PostAsync($"{root}/__fixtures/{mode}",null)).EnsureSuccessStatusCode();
     [SimulationFact] public async Task ReadsAllThreePricesOverRealHttp()

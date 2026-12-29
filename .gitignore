@@ -58,3 +58,6 @@ chrome-extension/vendor/supabase/client.js
 /docs/IMPLEMENTATION-STATUS.md
 /docs/linear-tasks.json
 /docs/roadmap.json
+
+# Gerado automaticamente pelo Next.js durante o desenvolvimento.
+/apps/web/AGENTS.md

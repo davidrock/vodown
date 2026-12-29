@@ -56,4 +56,4 @@ Migrations são aplicadas explicitamente, não a cada inicialização da API. O 
 5. Homologar OAuth com PKCE pelo navegador do sistema e a sessão persistida nos sistemas suportados.
 6. CI em Linux/macOS/Windows, instaladores assinados, atualização e revisão da licença da distribuição FFmpeg.
 
-Ainda não há download nativo, pareamento ou mecanismo de atualização implementados nesta base. O Stripe funciona somente no ambiente de testes. A interface mostra esses estados honestamente e não contém aulas ou assinaturas de demonstração.
+O desktop já possui integração com a extensão e motor de download nativo, que ainda precisam de homologação nas combinações suportadas. A configuração Stripe permite modo live explícito, mas produção, distribuição assinada e atualização ainda precisam ser preparadas e homologadas.

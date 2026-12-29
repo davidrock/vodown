@@ -11,11 +11,14 @@ public sealed class BillingController(BillingService billing,IBillingGateway gat
 {
     [HttpGet("plans"),AllowAnonymous]
     public async Task<IActionResult> Plans(CancellationToken ct)=>gateway.IsConfigured
-        ? Ok(new { available=true,testMode=true,prices=await gateway.GetPricesAsync(ct) })
-        : Ok(new { available=false,testMode=true,prices=Array.Empty<PlanPrice>() });
+        ? Ok(new { available=true,testMode=!gateway.IsLiveMode,prices=await gateway.GetPricesAsync(ct) })
+        : Ok(new { available=false,testMode=!gateway.IsLiveMode,prices=Array.Empty<PlanPrice>() });
     [HttpPost("checkout"),Authorize(Policy="Member")]
     public async Task<IActionResult> Checkout(CheckoutRequest request,[FromHeader(Name="Idempotency-Key")] string? requestId,CancellationToken ct)
         => Ok(await billing.CheckoutAsync(CurrentUser(),request.Plan!.Value,RequestId(requestId),ct));
+    [HttpGet("summary"),Authorize(Policy="Member")]
+    public async Task<IActionResult> Summary(CancellationToken ct)
+        => Ok(await billing.SummaryAsync(CurrentUser(),ct));
     [HttpPost("portal"),Authorize(Policy="Member")]
     public async Task<IActionResult> Portal([FromHeader(Name="Idempotency-Key")] string? requestId,CancellationToken ct)
         => Ok(new {url=await billing.PortalAsync(CurrentUser(),RequestId(requestId),ct)});

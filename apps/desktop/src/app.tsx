@@ -78,6 +78,12 @@ export function App() {
     activateLocalPro(session.access_token,controller.signal).then(()=>getEntitlements(session.access_token, controller.signal)).then(setPlan).catch((e: Error) => {if (!controller.signal.aborted) setError(e.message);});
     return () => controller.abort();
   }, [session, refresh]);
+  useEffect(()=>{
+    if(!session)return;
+    const onFocus=()=>setRefresh(n=>n+1);
+    window.addEventListener('focus',onFocus);
+    return()=>window.removeEventListener('focus',onFocus);
+  },[session]);
   async function signOut() {
     if (!auth || signingOut) return;
     setSigningOut(true);setAuthError('');
@@ -99,6 +105,18 @@ export function App() {
       if(isTauri()) await openUrl(destination);
       else window.open(destination,'_blank','noopener,noreferrer');
     } catch {setAuthError('Não foi possível abrir a recuperação de senha. Verifique a configuração do site.');}
+  }
+  async function openBilling() {
+    setAuthError('');
+    try {
+      const configured=import.meta.env.VITE_WEB_URL || (import.meta.env.DEV ? 'http://localhost:3000' : '');
+      const url=new URL(configured);
+      if(url.username || url.password || (url.protocol!=='https:' && !(import.meta.env.DEV && url.protocol==='http:' && url.hostname==='localhost' && url.port==='3000'))) throw new Error('invalid_url');
+      const destination=new URL('/conta',url.origin).href;
+      if(isTauri()) await openUrl(destination);
+      else window.open(destination,'_blank','noopener,noreferrer');
+      setAuthNotice('Entre com a mesma conta no site para escolher ou gerenciar seu plano.');
+    } catch {setAuthError('Não foi possível abrir o site de cobrança. Verifique a configuração do site.');}
   }
   async function googleLogin() {
     if(!oauth)throw new Error('OAuth indisponível');
@@ -123,7 +141,7 @@ export function App() {
       {authError?<p role="alert" className="mb-6 rounded-lg bg-red-50 p-4 text-sm text-red-700">{authError}</p>:null}
       {authNotice?<p role="status" className="mb-6 text-sm text-muted-foreground">{authNotice}</p>:null}
       <BridgePanel client={auth} session={session} visible={screen==='downloads'} includeSubtitles={subtitles} onSubtitlesChange={setSubtitles} sidebarTarget={sidebarTarget} onCompleted={()=>setRefresh(n=>n+1)}/>
-      {screen==='account'?<Card className="account-panel"><h2 className="text-xl font-semibold">{session?'Sua conta':'Entrar no Vodown'}</h2><p className="mt-2 mb-6 text-sm text-muted-foreground">{session?.user.email||'Use a mesma conta na extensão e no desktop.'}</p>{session?<><PlanStatus plan={plan} error={error}/><div className="mt-6 flex flex-wrap gap-3"><Button variant="outline" onClick={()=>setRefresh(n=>n+1)}><RefreshCw size={16}/>Atualizar plano</Button><Button variant="outline" disabled={signingOut} onClick={()=>{void signOut();}}><LogOut size={16}/>{signingOut?'Saindo…':'Sair da conta'}</Button></div></>:!auth?<ConnectionSetup/>:<Login client={auth} onRecover={()=>{void recoverPassword();}} onGoogle={oauth&&googleEnabled?googleLogin:undefined}/>}</Card>:null}
+      {screen==='account'?<Card className="account-panel"><h2 className="text-xl font-semibold">{session?'Sua conta':'Entrar no Vodown'}</h2><p className="mt-2 mb-6 text-sm text-muted-foreground">{session?.user.email||'Use a mesma conta na extensão e no desktop.'}</p>{session?<><PlanStatus plan={plan} error={error}/><div className="mt-6 flex flex-wrap gap-3"><Button onClick={()=>{void openBilling();}}>{plan?.desktopAllowed?'Gerenciar cobrança':'Conhecer planos PRO'}</Button><Button variant="outline" onClick={()=>setRefresh(n=>n+1)}><RefreshCw size={16}/>Atualizar plano</Button><Button variant="outline" disabled={signingOut} onClick={()=>{void signOut();}}><LogOut size={16}/>{signingOut?'Saindo…':'Sair da conta'}</Button></div></>:!auth?<ConnectionSetup/>:<Login client={auth} onRecover={()=>{void recoverPassword();}} onGoogle={oauth&&googleEnabled?googleLogin:undefined}/>}</Card>:null}
       {screen==='settings'?<Card className="account-panel"><h2 className="text-lg font-semibold">Aparência e downloads</h2><label className="preference-row"><span><strong>Tema escuro</strong><small>Altere a aparência do aplicativo.</small></span><input type="checkbox" checked={theme==='dark'} onChange={event=>setTheme(event.target.checked?'dark':'light')}/></label><label className="preference-row"><span><strong>Incluir legendas</strong><small>Salve as legendas disponíveis ao lado dos vídeos.</small></span><input type="checkbox" checked={subtitles} onChange={event=>setSubtitles(event.target.checked)}/></label></Card>:null}
       {screen==='saved'?<section className="saved-panel"><div className="saved-toolbar"><label className="search-field"><Search size={17} aria-hidden="true"/><span className="sr-only">Buscar aulas baixadas</span><input value={search} onChange={event=>setSearch(event.target.value)} placeholder="Buscar aula ou curso…"/></label><Button variant="outline" size="sm" onClick={()=>setRefresh(n=>n+1)}><RefreshCw size={15}/>Atualizar</Button></div>{historyError||fileError?<p role="alert" className="my-4 text-sm text-red-700">{historyError||fileError}</p>:null}
         {saved.length?<div className="saved-list">{saved.filter(item=>`${item.title} ${item.courseTitle||''} ${item.platform}`.toLocaleLowerCase().includes(search.toLocaleLowerCase().trim())).map(item=><article key={item.id} className="saved-row"><div className="saved-file-icon"><FolderOpen size={20}/></div><div className="min-w-0 flex-1"><h2 className="text-sm font-semibold">{item.title}</h2><p className="mt-1 text-xs text-muted-foreground">{item.courseTitle||item.platform}</p></div><Button size="sm" variant="outline" onClick={()=>{setFileError('');void invoke('open_download_folder',{id:item.id}).catch(()=>setFileError('Não foi possível encontrar o arquivo. Ele pode ter sido movido ou removido.'));}}>Abrir pasta</Button></article>)}{!saved.some(item=>`${item.title} ${item.courseTitle||''} ${item.platform}`.toLocaleLowerCase().includes(search.toLocaleLowerCase().trim()))?<p className="empty-search">Nenhuma aula encontrada.</p>:null}</div>:<div className="workspace-empty"><div className="empty-icon"><FolderOpen size={28}/></div><h2>Nenhuma aula baixada ainda</h2><p>Os vídeos concluídos aparecerão aqui. Comece pela página Downloads.</p><Button className="mt-5" onClick={()=>setScreen('downloads')}>Ir para Downloads</Button></div>}

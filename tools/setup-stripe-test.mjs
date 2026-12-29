@@ -1,7 +1,8 @@
 import {readFile,writeFile} from 'node:fs/promises';
 const path='.local/vodown-server-secrets.json';
 const config=JSON.parse(await readFile(path,'utf8'));
-const key=config.Stripe.SecretKey;
+config.Stripe??={};
+const key=config.Stripe.SecretKey||'';
 if(!/^sk_test_[A-Za-z0-9]{40,}$/.test(key))throw new Error('A complete Stripe TEST secret key is required.');
 async function stripe(method,path,data,idempotencyKey){
   const response=await fetch(`https://api.stripe.com/v1/${path}`,{method,headers:{Authorization:`Bearer ${key}`,...(method==='POST'?{'Content-Type':'application/x-www-form-urlencoded','Idempotency-Key':idempotencyKey}:{})},body:method==='POST'?new URLSearchParams(data):undefined,signal:AbortSignal.timeout(20000)});
